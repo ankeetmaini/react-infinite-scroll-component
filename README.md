@@ -416,6 +416,16 @@ Or reference an existing heading via `aria-labelledby`:
 
 Returns `{ sentinelRef, isLoading }`.
 
+### Retrying a failed page
+
+For both APIs, return your fetch promise from `next`. If it rejects, the loader
+disappears and the next time the sentinel enters the viewport it can trigger
+another request, even if `dataLength` hasn't changed. There is no automatic
+retry while the sentinel stays visible.
+
+Handle errors you want to display inside `next` and rethrow them so the promise
+still rejects. On success, the list waits for a change in `dataLength` as usual.
+
 ---
 
 ## What's new in v7

@@ -9,6 +9,7 @@ import {
   AriaRole,
 } from 'react';
 import { buildRootMargin } from './utils/buildRootMargin';
+import { useLoadMore } from './useLoadMore';
 
 export { useInfiniteScroll } from './useInfiniteScroll';
 export type {
@@ -28,7 +29,8 @@ export interface Props extends AriaAttributes {
   /**
    * Called when the user scrolls near the end of the list. Must append new
    * items to your list state (not replace them). The component calls this at
-   * most once per data load, guarded by an IntersectionObserver sentinel.
+   * most once per data load. Return a promise to allow the next intersection
+   * to retry if it rejects.
    */
   next: Fn;
   /**
@@ -153,7 +155,7 @@ export default function InfiniteScroll({
   id,
   ...ariaProps
 }: Props) {
-  const [showLoader, setShowLoader] = useState(false);
+  const { loadState, loadMore } = useLoadMore(next, dataLength);
   const [pullToRefreshThresholdBreached, setPullToRefreshThresholdBreached] =
     useState(false);
   // State drives the JSX re-render when height is measured; ref is read by handlers
@@ -166,11 +168,6 @@ export default function InfiniteScroll({
   // --- Stable callback refs ---
   // Assigned synchronously every render so effects and event handlers always call
   // the latest version without adding the functions to any effect dependency array.
-  // This prevents the IO observer and PTR listeners from being recreated every time
-  // consumers pass inline functions (the most common real-world usage).
-  const nextRef = useRef(next);
-  nextRef.current = next;
-
   const refreshFunctionRef = useRef(refreshFunction);
   refreshFunctionRef.current = refreshFunction;
 
@@ -180,7 +177,6 @@ export default function InfiniteScroll({
   pullThresholdRef.current = pullDownToRefreshThreshold;
 
   // --- Mutable refs — never trigger re-renders ---
-  const actionTriggeredRef = useRef(false);
   const draggingRef = useRef(false);
   const startYRef = useRef(0);
   const currentYRef = useRef(0);
@@ -228,19 +224,7 @@ export default function InfiniteScroll({
     }
   }, []);
 
-  // Effect 2a — reset the load guard when new data arrives.
-  // Deliberately decoupled from the IO observer (Effect 2b) so the observer
-  // is NOT recreated on every data load — it lives for the component's full
-  // mount lifetime and only reconnects when structural config changes.
-  useEffect(() => {
-    actionTriggeredRef.current = false;
-    setShowLoader(false);
-  }, [dataLength]);
-
-  // Effect 2b — IntersectionObserver lifecycle.
-  // dataLength is intentionally absent from deps: the guard reset above handles
-  // the per-load reset. The observer only reconnects when the root, margin, or
-  // direction changes — typically never after initial mount.
+  // Effect 2 — keep the observer connected across page loads and retries.
   useEffect(() => {
     if (!hasMore) return;
     if (typeof IntersectionObserver === 'undefined') return;
@@ -254,10 +238,7 @@ export default function InfiniteScroll({
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (!entry.isIntersecting || actionTriggeredRef.current) return;
-        actionTriggeredRef.current = true;
-        setShowLoader(true);
-        nextRef.current(); // stable ref — safe to call without listing next in deps
+        if (entry.isIntersecting) loadMore();
       },
       {
         root,
@@ -268,7 +249,7 @@ export default function InfiniteScroll({
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, scrollThreshold, inverse, height, getScrollableNode]);
+  }, [hasMore, scrollThreshold, inverse, height, getScrollableNode, loadMore]);
 
   // Effect 3 — onScroll passthrough (only when prop is provided)
   useEffect(() => {
@@ -411,6 +392,8 @@ export default function InfiniteScroll({
 
   const hasChildrenResolved =
     hasChildren || !!(children && children instanceof Array && children.length);
+  const showLoader =
+    loadState === 'loading' || (loadState === 'idle' && !hasChildrenResolved);
 
   const outerDivStyle: CSSProperties =
     pullDownToRefresh && height ? { overflow: 'auto' } : {};
@@ -449,7 +432,6 @@ export default function InfiniteScroll({
           </div>
         )}
         {children}
-        {!showLoader && !hasChildrenResolved && hasMore && loader}
         {showLoader && hasMore && loader}
         {sentinel}
         {!hasMore && endMessage}

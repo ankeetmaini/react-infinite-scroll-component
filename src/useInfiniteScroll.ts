@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, useCallback, RefObject } from 'react';
+import { useEffect, useRef, useCallback, RefObject } from 'react';
 import { buildRootMargin } from './utils/buildRootMargin';
+import { useLoadMore } from './useLoadMore';
 
 export interface UseInfiniteScrollOptions {
   /**
    * Called when the sentinel enters the viewport. Append new items to your
-   * list state, do not replace the existing items.
+   * list state, do not replace the existing items. Return a promise to allow
+   * the next intersection to retry if it rejects.
    */
   next: () => void;
   /**
@@ -51,8 +53,8 @@ export interface UseInfiniteScrollResult {
    */
   sentinelRef: RefObject<HTMLDivElement | null>;
   /**
-   * True from when the sentinel fires until dataLength changes (i.e. new
-   * data has arrived). Use this to show your own loading indicator.
+   * True from when the sentinel fires until dataLength changes or next()
+   * fails. Use this to show your own loading indicator.
    */
   isLoading: boolean;
 }
@@ -63,7 +65,7 @@ export interface UseInfiniteScrollResult {
  * Manages an IntersectionObserver that watches a sentinel element you place
  * at the end of your list. When the sentinel enters the viewport, next() is
  * called. The hook handles deduplication and resets automatically when
- * dataLength changes.
+ * dataLength changes or the promise returned by next() rejects.
  *
  * Use the InfiniteScroll component instead if you want a ready-made wrapper
  * with built-in loader, endMessage, pull-to-refresh, and inverse scroll UI.
@@ -102,14 +104,8 @@ export function useInfiniteScroll({
   scrollableTarget,
   inverse = false,
 }: UseInfiniteScrollOptions): UseInfiniteScrollResult {
-  const [isLoading, setIsLoading] = useState(false);
+  const { loadState, loadMore } = useLoadMore(next, dataLength);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const actionTriggeredRef = useRef(false);
-
-  // Stable ref so the observer callback always calls the latest next()
-  // without triggering observer reconnection when an inline function is passed.
-  const nextRef = useRef(next);
-  nextRef.current = next;
 
   const getScrollableNode = useCallback((): HTMLElement | null => {
     if (scrollableTarget instanceof HTMLElement) return scrollableTarget;
@@ -118,12 +114,6 @@ export function useInfiniteScroll({
     }
     return null;
   }, [scrollableTarget]);
-
-  // Reset the load guard when new data arrives.
-  useEffect(() => {
-    actionTriggeredRef.current = false;
-    setIsLoading(false);
-  }, [dataLength]);
 
   // IntersectionObserver lifecycle.
   useEffect(() => {
@@ -137,10 +127,7 @@ export function useInfiniteScroll({
 
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (!entry.isIntersecting || actionTriggeredRef.current) return;
-        actionTriggeredRef.current = true;
-        setIsLoading(true);
-        nextRef.current();
+        if (entry.isIntersecting) loadMore();
       },
       {
         root,
@@ -151,7 +138,7 @@ export function useInfiniteScroll({
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [hasMore, scrollThreshold, inverse, getScrollableNode]);
+  }, [hasMore, scrollThreshold, inverse, getScrollableNode, loadMore]);
 
-  return { sentinelRef, isLoading };
+  return { sentinelRef, isLoading: loadState === 'loading' };
 }
