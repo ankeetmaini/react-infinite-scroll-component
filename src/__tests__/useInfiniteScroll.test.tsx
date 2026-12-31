@@ -90,6 +90,71 @@ describe('useInfiniteScroll hook', () => {
     expect(next).toHaveBeenCalledTimes(2);
   });
 
+  it('retries a rejected page but waits for new data after success', async () => {
+    const next = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(undefined);
+    const { queryByTestId } = render(
+      <HookWrapper next={next} hasMore dataLength={10} />
+    );
+    const observer = MockIntersectionObserver.instances[0];
+
+    await act(async () => {
+      observer.triggerIntersect();
+      observer.triggerIntersect();
+      await Promise.resolve();
+    });
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(queryByTestId('loader')).toBeNull();
+
+    await act(async () => {
+      observer.triggerIntersect();
+      await Promise.resolve();
+      observer.triggerIntersect();
+    });
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(queryByTestId('loader')).toBeTruthy();
+  });
+
+  it('releases the guard and rethrows a synchronous error from next', () => {
+    const error = new Error('failed to start');
+    const next = jest.fn().mockImplementationOnce(() => {
+      throw error;
+    });
+    render(<HookWrapper next={next} hasMore dataLength={10} />);
+    const observer = MockIntersectionObserver.instances[0];
+
+    act(() => {
+      expect(() => observer.triggerIntersect()).toThrow(error);
+      observer.triggerIntersect();
+    });
+    expect(next).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a late rejection after a new page has started loading', async () => {
+    let rejectFirst!: (error: Error) => void;
+    const first = new Promise<void>((_, reject) => {
+      rejectFirst = reject;
+    });
+    const next = jest.fn().mockReturnValueOnce(first);
+    const { rerender, queryByTestId } = render(
+      <HookWrapper next={next} hasMore dataLength={10} />
+    );
+    const observer = MockIntersectionObserver.instances[0];
+    act(() => observer.triggerIntersect());
+    rerender(<HookWrapper next={next} hasMore dataLength={20} />);
+    act(() => observer.triggerIntersect());
+
+    await act(async () => {
+      rejectFirst(new Error('stale request'));
+      await Promise.resolve();
+    });
+    act(() => observer.triggerIntersect());
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(queryByTestId('loader')).toBeTruthy();
+  });
+
   it('uses scrollableTarget string id as the IO root', () => {
     const target = document.createElement('div');
     target.id = 'hookScroll';

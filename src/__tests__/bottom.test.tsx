@@ -74,6 +74,32 @@ describe('bottom detection triggers next', () => {
     expect(next).toHaveBeenCalledTimes(1);
   });
 
+  it('hides the initial loader after rejection and retries on the next intersection', async () => {
+    const next = jest.fn().mockRejectedValueOnce(new Error('offline'));
+    const { queryByText } = render(
+      <InfiniteScroll dataLength={0} loader="Loading..." hasMore next={next}>
+        {[]}
+      </InfiniteScroll>
+    );
+    const observer = MockIntersectionObserver.instances[0];
+    expect(queryByText('Loading...')).toBeTruthy();
+
+    await act(async () => {
+      observer.triggerIntersect();
+      await Promise.resolve();
+    });
+    expect(queryByText('Loading...')).toBeNull();
+    expect(next).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      observer.triggerNoIntersect();
+      observer.triggerIntersect();
+    });
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(queryByText('Loading...')).toBeTruthy();
+    expect(MockIntersectionObserver.instances).toHaveLength(1);
+  });
+
   it('uses null root (viewport) in window scroll mode', () => {
     const next = jest.fn();
     render(
